@@ -174,6 +174,22 @@ async function ensureUserPreferences(userId) {
   });
 }
 
+async function claimGuestSession(guestToken, userId, platformCache) {
+  if (!guestToken) return;
+  const guest = await prisma.guestSession.findFirst({
+    where: { token: guestToken, claimedById: null }
+  });
+  if (!guest) return;
+  const lifecycle = await getGuestLifecycle(guest, { platformCache });
+  if (lifecycle.state === "expired") return;
+
+  await prisma.$transaction([
+    prisma.guestSession.update({ where: { id: guest.id }, data: { claimedById: userId } }),
+    prisma.trip.updateMany({ where: { guestSessionId: guest.id, userId: null }, data: { userId } }),
+    prisma.event.updateMany({ where: { guestSessionId: guest.id, organizerId: null }, data: { organizerId: userId } })
+  ]);
+}
+
 function safeUserWithPasswordCapability(user) {
   const { passwordHash, ...safeUser } = user;
   return { ...safeUser, hasLocalPassword: Boolean(passwordHash) };
@@ -212,21 +228,7 @@ router.post("/signup", authLimiter, async (req, res, next) => {
     });
 
     const guestToken = data.guestToken || readCookie(req, "ts_guest");
-    if (guestToken) {
-      const guest = await prisma.guestSession.findFirst({
-        where: { token: guestToken, claimedById: null }
-      });
-      if (guest) {
-        const lifecycle = await getGuestLifecycle(guest, { platformCache: req.platformCache });
-        if (lifecycle.state !== "expired") {
-          await prisma.$transaction([
-            prisma.guestSession.update({ where: { id: guest.id }, data: { claimedById: user.id } }),
-            prisma.trip.updateMany({ where: { guestSessionId: guest.id, userId: null }, data: { userId: user.id } }),
-            prisma.event.updateMany({ where: { guestSessionId: guest.id, organizerId: null }, data: { organizerId: user.id } })
-          ]);
-        }
-      }
-    }
+    await claimGuestSession(guestToken, user.id, req.platformCache);
     await ensureBasicSkinUnlocks(user.id).catch((error) => {
       console.error("Failed to grant basic skins on signup", error);
     });
@@ -420,6 +422,9 @@ router.post("/login", authLimiter, async (req, res, next) => {
 
     const valid = Boolean(user.passwordHash) && await bcrypt.compare(data.password, user.passwordHash);
     if (!valid) return res.status(401).json({ error: "Invalid email or password." });
+
+    const guestToken = req.get("x-guest-token") || readCookie(req, "ts_guest");
+    await claimGuestSession(guestToken, user.id, req.platformCache);
 
     const safeUser = {
       id: user.id,

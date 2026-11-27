@@ -13,18 +13,16 @@ export default function AuthPage({ mode }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [form, setForm] = useState({ name: "", email: "", password: "" });
-  const [errorKey, setErrorKey] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
   const isSignup = mode === "signup";
 
   async function submit(event) {
     event.preventDefault();
-    setErrorKey("");
+    setErrorMessage("");
     try {
       const payload = { ...form };
-      if (isSignup) {
-        const guestToken = getGuestToken();
-        if (guestToken) payload.guestToken = guestToken;
-      }
+      const guestToken = getGuestToken();
+      if (guestToken) payload.guestToken = guestToken;
       const data = await api(`/api/auth/${isSignup ? "signup" : "login"}`, { method: "POST", body: JSON.stringify(payload) });
       setSession(data);
       const fallback = ["admin", "platform_admin"].includes(data.user?.role) ? "/admin" : data.user?.role === "organizer" ? "/events" : "/dashboard";
@@ -35,7 +33,7 @@ export default function AuthPage({ mode }) {
         navigate(fallback, { replace: true });
       }
     } catch (err) {
-      setErrorKey("submit");
+      setErrorMessage(err?.message || t("authPage.error", "Unable to sign in. Please try again."));
     }
   }
 
@@ -92,8 +90,8 @@ export default function AuthPage({ mode }) {
               onChange={(e) => setForm({ ...form, password: e.target.value })} 
           />
           
-          {errorKey && (
-            <p className="break-words rounded-lg bg-red-50 p-3 text-sm font-bold text-reject">{t("authPage.error")}</p>
+          {errorMessage && (
+            <p role="alert" className="break-words rounded-lg bg-red-50 p-3 text-sm font-bold text-reject">{errorMessage}</p>
           )}
           
             <button className="btn-primary w-full" type="submit">
